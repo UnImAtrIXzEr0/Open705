@@ -6,6 +6,7 @@
  *   fdv_host rx MODEM.raw SPEECH.raw            the mode's receiver
  *   fdv_host tx SPEECH.raw MODEM.raw [CALL]     the mode's transmitter
  *   fdv_host same SPEECH.raw                    fdv_core's transmitter against codec2's freedv_tx()
+ *   fdv_host ptt SPEECH.raw                     short and long overs, turned round at once
  *   fdv_host air SPEECH.raw OUT.raw USB|LSB OFFSET_HZ SNR_DB [CALL [IQ.raw [LINK.raw]]]
  *
  * All 8 kHz, 16 bits, but IQ.raw (what goes to the FPGA): 48 kHz, two
@@ -239,6 +240,91 @@ static int air(int argc, char **argv)
     return 0;
 }
 
+/* The PTT as nobody should press it: let go after n samples, received by
+ * the same instance at once, again and again, and the mode left in the
+ * middle of a call. How long the transmitter goes on after the PTT is let go
+ * must stay under radio.c's limit, 800 ms. */
+static int ptt(const char *in)
+{
+    static const int lens[] = { 0, 1, 319, 320, 321, 1279, 1280, 1281, 2560, 16000, 1, 0, 24000 };
+    static int16_t sent[64000];
+    int n, bad = 0, tail_max = 0;
+    int16_t *x = load(in, &n), out[LINK_TX_PER];
+
+    f_out = fopen("/dev/null", "wb");
+    dv_pcm = pcm_out;
+    for (int round = 0; round < 3; round++)
+        for (unsigned k = 0; k < sizeof lens / sizeof lens[0]; k++) {
+            int m = 0, i, good, want = (lens[k] + FDV_FRAME - 1) / FDV_FRAME;
+
+            snprintf(my_call, sizeof my_call, "%s", k % 3 == 0 ? "" : k % 3 == 1 ? "DL1ABC/P" : "dl1abc");
+            dv_fdv.tx_start();
+            for (i = 0; ; i++) {
+                if (i == lens[k])
+                    dv_fdv.tx_stop();
+                if (!dv_fdv.tx_sample(i < lens[k] ? x[i] : 0, out))
+                    break;
+                sent[m++] = out[0];
+            }
+            if (i - lens[k] > tail_max)
+                tail_max = i - lens[k];
+            memset(&fdv_stats, 0, sizeof fdv_stats);
+            dv_fdv.rx_start();
+            for (i = 0; i < m; i += 40)
+                dv_fdv.rx_samples(sent + i, m - i < 40 ? m - i : 40);
+            good = (int)fdv_stats.speech - (int)fdv_stats.errors;
+            /* the modem needs some frames to find the signal; from then on
+             * all must come, the last begun one too */
+            if (fdv_stats.open_failed || (want >= 12 && good < want - 5))
+                printf("over of %d samples: %d of %d frames received\n", lens[k], good, want), bad++;
+        }
+    dv_fdv.rx_start();                  /* and the mode left: any call ended */
+    if (dv_call_active())
+        printf("a call left over\n"), bad++;
+    printf("ptt: %d bad, on for %d ms after the PTT at most, memory %u\n", bad, tail_max / 8,
+           (unsigned)fdv_arena_peak());
+    return bad || tail_max > 750 * 8;
+}
+
+/* The SHARC's part alone, for tools/sharc/test_fdv.py, which gives the
+ * compiled program the same: files of 32-bit words, a line a 48 kHz frame.
+ * rx: I, Q in; the word for the ARM out. tx: the microphone's word, the
+ * ARM's word in; I, Q and the word for the ARM out. */
+static int sharc(char **argv)
+{
+    int tx = !strcmp(argv[2], "tx"), mode = strcmp(argv[3], "LSB") ? RX_FDV : RX_FDVL, in[2], out[3];
+    FILE *fi = fopen(argv[4], "rb"), *fo = fopen(argv[5], "wb");
+    struct rx_setup setup = { mode, 0.0f, 3000.0f, 0.0f, 2.0f, 0.0f };
+
+    if (!fi || !fo)
+        return 2;
+    link_rate_word = (int)FDV_LINK_WORD;
+    if (!tx)
+        rx_fdv.reset(&setup);
+    else
+        tx_peak(0x6F000000 | 16384);
+    while (fread(in, 4, 2, fi) == 2) {
+        link_out = 0;
+        if (tx) {
+            float si, sq;
+
+            link_play_word = in[1];
+            tx_frame(1, mode, (float)in[0] * (1.0f / 2147483648.0f), &si, &sq);
+            out[0] = (int)(si * 2147483648.0f);
+            out[1] = (int)(sq * 2147483648.0f);
+            out[2] = link_out;
+            fwrite(out, 4, 3, fo);
+        } else {
+            struct rx_frame f = { in[0], in[1], 0, 0 };
+
+            rx_fdv.frame(&f);
+            fwrite(&link_out, 4, 1, fo);
+        }
+    }
+    fclose(fo);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int n;
@@ -249,6 +335,10 @@ int main(int argc, char **argv)
         return same(argv[2]);
     if (argc >= 7 && !strcmp(argv[1], "air"))
         return air(argc, argv);
+    if (argc >= 6 && !strcmp(argv[1], "sharc"))
+        return sharc(argv);
+    if (argc >= 3 && !strcmp(argv[1], "ptt"))
+        return ptt(argv[2]);
     if (argc < 4)
         return 2;
     x = load(argv[2], &n);

@@ -9,8 +9,7 @@ of the program's variables frames, twi_err and af_word.
 
 - the boot ROM: the first 384 words to NW 0x92000, run from 0x8C004 (and
   RTI at 0x8C030, the SPI interrupt's vector, which ends the ROM's load);
-- the SPI's receive DMA (IISPI 0x1080, CSPI 0x1082, SPIDMAC 0x1084): a
-  CSPI write takes that many words of the stream at once;
+- SPIB: the kernel reads the rest of the stream from it, word by word;
 - FLAGS: P7_7 (FLAG1) must go low, then high; P7_6 (FLAG2) must end low;
 - the ARM's command words on SPIB: an AF gain word 50 80 80 80 sent once
   it runs; the speaker (SPORT2B) must then be the USB audio (SPORT1A)
@@ -243,6 +242,32 @@ class SpiDma:
                 sim.p_set(2 * (dst + k * step) + 1, w >> 16)
 
 
+class BootSpib(S.SpibLink):
+    """SPIB as the kernel uses it: the core reads the stream's words after
+    the first 384 (kernel.s, k_rx), until it turns SPIB off. RXS falls for
+    one poll after each word, which the kernel waits for."""
+    def __init__(self, words):
+        super().__init__()
+        self.words, self.pos = words, 384
+        self.loading, self.taken = True, False
+
+    def rd(self, sim, a):
+        if self.loading and a == 0x2802:
+            rxs = 0 if self.taken or self.pos >= len(self.words) else 0x20
+            self.taken = False
+            return 0x01 | rxs
+        if self.loading and a == 0x2804:
+            self.taken = True
+            self.pos += 1
+            return self.words[self.pos - 1]
+        return super().rd(sim, a)
+
+    def wr(self, sim, a, v):
+        if a == 0x2800 and v == 0 and self.pos > 384:
+            self.loading = False
+        super().wr(sim, a, v)
+
+
 def main():
     syms = {f[2]: int(f[0], 16) for f in (l.split() for l in open(sys.argv[2]))
             if len(f) == 3 and f[1] == 's'}
@@ -259,7 +284,7 @@ def main():
     twi = S.Twi()
     sim.iop[0x4400] = twi
     sim.iop[0x1C32] = S.Dpi()
-    spib = S.SpibLink()
+    spib = BootSpib(words)
     sim.iop[0x2800] = spib
     af = 0x80                                   # the AF gain word's value
     af_sent = None
@@ -294,7 +319,7 @@ def main():
         print(('ok   ' if cond else 'FAIL ') + what)
         ok &= bool(cond)
 
-    print('stream words read:', spi.pos, 'of', len(words))
+    print('stream words read:', spib.pos, 'of', len(words))
     # the boot ROM idles until the SPI interrupt, whose vector is in the
     # kernel it has just loaded: it must be RTI
     check(sim.rd48(0x8C030) == 0x0B3E00000000, 'RTI at the SPI vector, 0x8C030')

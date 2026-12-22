@@ -21,7 +21,8 @@ offers its source, all of Open705's and codec2's, and says how it is built
 ## Tests
 
 `make -C src FDV=1 test-fdv` runs it on the PC against codec2's own
-`freedv_tx` and `freedv_rx`. The mode has not been on a radio yet: transmit
+`freedv_tx` and `freedv_rx`; after it, `python3 tools/sharc/test_fdv.py`
+the compiled SHARC program in the simulator. The mode has not been on a radio yet: transmit
 first into a dummy load, at low power.
 
 To test with another station: the FreeDV program 2.4.x. Version 3.0

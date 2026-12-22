@@ -2597,6 +2597,23 @@ static int tx_poll(void)
     int ptt = ptt_poll(now), stop;
     static int by_ptt, by_key;
 
+#ifdef WITH_FDV
+    /* FreeDV's end takes up to 0.6 s: a PTT pressed again meanwhile starts
+     * the next over once it is through, if still held. TX_AGAIN_MS later, so
+     * that voc_cmd.c sees the gap between the two (TX_GAP_MS). */
+    #define TX_AGAIN_MS 150
+    static int again;
+    static uint32_t off_at;
+
+    if (radio_tx.on)
+        off_at = now;
+    if (ptt >= 0)
+        again = ptt == 1 && radio_tx.on && radio.mode == RADIO_FDV;
+    else if (again && !radio_tx.on && now - off_at >= TX_AGAIN_MS * TICKS_PER_MS) {
+        again = 0;
+        ptt = 1;
+    }
+#endif
     if (ptt == 1 && want < 0 && !radio_tx.on) {
         want = PTT_MAX_S;
         by_ptt = 1;

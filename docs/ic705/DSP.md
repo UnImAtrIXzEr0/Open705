@@ -1876,10 +1876,16 @@ The sideband is FreeDV's convention: lower below 10 MHz but for
 `python3 src/tests/test_fdv.py` runs the mode on the PC between codec2's own
 programs, with the SHARC's C code for the radio's part [host]. The transmit
 signal is codec2's own sample for sample, and the receiver decodes as many
-frames as codec2's `freedv_rx` within one, down to an SNR of 0 dB in
-3 kHz. In an emulated Cortex-A9 a frame (160 ms) takes at most
-9.4 million instructions to receive and 8.8 million to transmit; the
-CPU has 64 million cycles in that time.
+frames as codec2's `freedv_rx` within one, down to an SNR of -1 dB in
+3 kHz, with fading, and with clocks 100 ppm apart. In an emulated Cortex-A9
+a frame (160 ms) takes 5.6 million instructions on average to receive with
+bad fading, 17 million at most (a frame the LDPC decoder gives up on), and
+8.8 million to transmit; the CPU has 64 million cycles in that time.
+
+`python3 tools/sharc/test_fdv.py` runs the compiled `DSPPROG.BIN` in the
+SHARC simulator [host]: the words for the ARM and the transmit IF are those
+of the same C code on the PC but for rounding, and a 48 kHz frame takes 2362
+instructions at most of the 5120 cycles there are.
 
 Open [needs a radio]: levels, the power and ALC with this signal, delays
 at the PTT, the CPU time with the real memory, a contact with another station.

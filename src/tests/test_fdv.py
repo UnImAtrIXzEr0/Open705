@@ -12,6 +12,7 @@ recording that comes with codec2.
 
 It says nothing about the radio's RF, levels and timing.
 """
+import os
 import re
 import subprocess
 import sys
@@ -25,16 +26,18 @@ C2 = SRC / "third_party" / "codec2"
 OUT = SRC / "build" / "test" / "fdv"
 REF = OUT / "codec2"
 HOST = OUT / "fdv_host"
+CHECKED = OUT / "fdv_host_checked"
 SPEECH = C2 / "raw" / "ve9qrp_10s.raw"
 CALL = "DL1ABC"
 
 results = []
+os.environ["ASAN_OPTIONS"] = "detect_leaks=0"         # the test program gives nothing back
 
 
 def run(*cmd, **kw):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **kw)
     if r.returncode:
-        sys.exit(f"{' '.join(map(str, cmd))}: {r.returncode}\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
+        sys.exit(f"{' '.join(map(str, cmd))[-300:]}: {r.returncode}\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
     return r.stdout + r.stderr
 
 
@@ -43,27 +46,27 @@ def check(name, ok, what):
     print(f"{'ok    ' if ok else 'FAILED'} {name}: {what}", flush=True)
 
 
-def build():
+def build(host=HOST, extra=()):
     OUT.mkdir(parents=True, exist_ok=True)
     run("cmake", "-S", C2, "-B", REF, "-DUNITTEST=0", "-DCMAKE_BUILD_TYPE=Release")
     run("cmake", "--build", REF, "-j4", "--target", "freedv_tx", "freedv_rx")
     defs = ["-D__EMBEDDED__", '-DGIT_HASH="1.3.0"', "-DFREEDV_MODE_EN_DEFAULT=0", "-DFREEDV_MODE_700D_EN=1",
             "-DCODEC2_MODE_EN_DEFAULT=0", "-DCODEC2_MODE_700C_EN=1", "-DWITH_FDV",
             f"-I{C2}/src", f"-I{REF}", f"-I{REF}/src"]
-    cc = ["gcc", "-m32", "-msse2", "-mfpmath=sse", "-O2", "-fno-math-errno", "-ffunction-sections", *defs]
+    cc = ["gcc", "-m32", "-msse2", "-mfpmath=sse", "-O2", "-fno-math-errno", "-ffunction-sections", *extra, *defs]
     mk = (SRC / "Makefile").read_text()
     names = re.search(r"^FDV_CODEC2 := \$\(addprefix \$\(CODEC2\)/src/,(.*?)\)", mk, re.S | re.M)[1]
     theirs = [C2 / "src" / n for n in names.replace("\\", " ").split()]
     theirs += [REF / "src" / "codebooknewamp1.c", REF / "src" / "codebooknewamp1_energy.c"]
     run("cmake", "--build", REF, "-j4", "--target", "codec2")      # makes the codebooks
-    objs = [OUT / (f.stem + ".o") for f in theirs]
+    objs = [OUT / f"{f.stem}{'-check' if extra else ''}.o" for f in theirs]
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda fo: run(*cc, "-w", "-Dmalloc=fdv_malloc", "-Dcalloc=fdv_calloc", "-Dfree=fdv_free",
                                    "-c", fo[0], "-o", fo[1]), zip(theirs, objs)))
     ours = ["tests/fdv_host.c", "modes/fdv.c", "modes/dv_call.c", "fdv/fdv_core.c", "fdv/fdv_alloc.c",
             "fdv/fdv_dot.c", *(f"dsp/{n}.c" for n in ("armlink", "tx", "ssb", "agc", "filt", "fmath"))]
     print(run(*cc, "-Wall", "-Wextra", *(f"-I{SRC / d}" for d in ("fdv", "modes", "drivers", "rtos", "dsp")),
-              *(SRC / f for f in ours), *objs, "-Wl,--gc-sections", "-lm", "-o", HOST), end="")
+              *(SRC / f for f in ours), *objs, "-Wl,--gc-sections", "-lm", "-o", host), end="")
 
 
 def load(p):
@@ -92,8 +95,87 @@ def ref_rx(modem, speech):
     return len(re.findall(r"rxst: -B", r))
 
 
+def channel(x, ppm=0.0, spread_hz=0.0, delay_ms=0.0, snr=99.0, seed=1):
+    """codec2's modem signal x over a made-up channel, at 8 kHz: the sender's
+    clock ppm fast; two paths of equal power, each fading (Gaussian, spread_hz)
+    delay_ms apart; noise, SNR in 3 kHz"""
+    r = np.random.default_rng(seed)
+    if ppm:
+        # band-limited: 8 times oversampled, then linear
+        n = len(x)
+        up = np.fft.irfft(np.fft.rfft(x), 8 * n) * 8
+        x = np.interp(np.arange(int(n / (1 + ppm * 1e-6)) - 8) * (1 + ppm * 1e-6) * 8, np.arange(8 * n), up)
+    n = len(x)
+    power = np.mean(x ** 2)
+    if spread_hz:
+        f = np.fft.fft(x)
+        f[n // 2:] = 0
+        z = np.fft.ifft(2 * f)
+        hz = np.fft.fftfreq(n, 1 / 8000)
+        shape = np.exp(-hz ** 2 / (4 * (spread_hz / 2) ** 2))
+        y = 0
+        for path in (z, np.roll(z, int(delay_ms * 8))):
+            g = np.fft.ifft(shape * np.fft.fft(r.normal(size=n) + 1j * r.normal(size=n)))
+            y = y + path * g / np.sqrt(2 * np.mean(np.abs(g) ** 2))
+        x = np.real(y)
+    if snr < 99:
+        x = x + r.normal(0, np.sqrt(power * 10 ** (-snr / 10) * 4000 / 3000), n)
+    return x
+
+
+def save(p, x):
+    np.clip(np.round(x), -32768, 32767).astype("<i2").tofile(p)
+    return p
+
+
+def conditions(m):
+    """What a radio meets that the other tests do not: m, codec2's modem
+    signal. Judged by codec2's own receiver on the same samples."""
+    np.tile(np.fromfile(SPEECH, "<i2"), 9).tofile(OUT / "long.raw")
+    subprocess.run([REF / "src" / "freedv_tx", "700D", OUT / "long.raw", OUT / "long_modem.raw", "--clip", "1",
+                    "--txbpf", "1"], capture_output=True)
+    long = load(OUT / "long_modem.raw")                 # 90 s: clocks drift apart
+    quiet = m * 0.15
+    noise = np.random.default_rng(5)
+    cases = {
+        "sender's clock 100 ppm fast, 90 s": channel(long, ppm=100),
+        "sender's clock 100 ppm slow, 90 s": channel(long, ppm=-100),
+        "fading 1 Hz, two paths 1 ms, SNR 8": channel(long * 0.15, 0, 1.0, 1.0, 8),
+        "fading 1 Hz, two paths 2 ms, SNR 12": channel(long * 0.15, 0, 1.0, 2.0, 12, 2),
+        "SNR -1, 90 s": channel(long * 0.15, snr=-1),
+        "clipped, 12 dB over full scale": m * 8,
+        "weak, 40 dB down": m * 0.01,
+        "two overs, 3 s of noise between": np.concatenate(
+            [quiet, noise.normal(0, 300, 24000), channel(quiet, 0, 0, 0, 10)]),
+    }
+
+    def one(kv):
+        name = OUT / re.sub(r"\W+", "_", "case " + kv[0])
+        save(f"{name}.in", kv[1])
+        return run(HOST, "rx", f"{name}.in", f"{name}.raw"), ref_rx(f"{name}.in", f"{name}.ref"), name
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(one, cases.items()))
+    for what, (r, ref, name) in zip(cases, res):
+        s = stats(r)
+        good = s["speech"] - s["errors"]
+        n = len(cases[what]) / 1280
+        check(what, good >= ref - 2 and good > 0 and ("fading" in what or s["gaps"] == 0) and s["drops"] == 0,
+              f"{good:.0f} good frames (freedv_rx: {ref}) of {n:.0f}, calls {s['calls']:.0f}, "
+              f"gaps {s['gaps']:.0f}, drops {s['drops']:.0f}")
+
+    # nobody there: noise, a carrier, silence; no call may begin
+    t = np.arange(8000 * 120)
+    for what, x in (("noise", noise.normal(0, 3000, len(t))), ("a carrier", 8000 * np.sin(2 * np.pi * 1500 / 8000 * t)
+                    + noise.normal(0, 500, len(t))), ("silence", 0.0 * t)):
+        r = run(HOST, "rx", save(OUT / "none.in", x), OUT / "none.raw")
+        s = stats(r)
+        check(f"{what} alone, 2 minutes", s["calls"] == 0, f"{s['calls']:.0f} calls, {s['speech']:.0f} frames of speech")
+
+
 def main():
-    build()
+    with ThreadPoolExecutor(2) as ex:
+        list(ex.map(lambda a: build(*a), [(HOST,), (CHECKED, ("-g", "-fsanitize=address,undefined",
+                                                             "-fno-sanitize-recover=all"))]))
     call = f'"{CALL}"'
 
     r = run(HOST, "same", SPEECH)
@@ -171,6 +253,16 @@ def main():
         check(f"the {side} transmit signal", c > 0.99 and out < -50 and share > 0.99,
               f"codec2 receives it as we do (correlation {c:.6f}); {100 * share:.2f} % within 900..2100 Hz, "
               f"the other sideband and beyond 3 kHz {out:.0f} dB")
+
+    conditions(load(ref_m))
+
+    r = run(HOST, "ptt", SPEECH)
+    check("short overs", " 0 bad" in r, r.strip().splitlines()[-1])
+    # the same again and some of the rest with the compiler's checks of
+    # memory and arithmetic; what they find stops it
+    r = [run(CHECKED, "ptt", SPEECH), run(CHECKED, "rx", OUT / "case_clipped_12_dB_over_full_scale.in", OUT / "x.raw"),
+         run(CHECKED, "air", SPEECH, OUT / "x.raw", "LSB", 20, 3, CALL)]
+    check("with address and undefined behaviour checks", not any("rror:" in t for t in r), "nothing found")
 
     print(f"{len(results)} checks, {results.count(False)} failed")
     return results.count(False) != 0

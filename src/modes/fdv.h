@@ -5,8 +5,9 @@
 #include "modes.h"
 
 /* how far ahead of the DMA its sound and signal are put (play_set_ahead):
- * a modem frame is computed in one go */
-#define FDV_AHEAD_MS 60
+ * a modem frame is computed in one go. In an emulated Cortex-A9 the worst one
+ * took 17 million instructions, 43 ms at one a cycle; the ring takes 100 ms */
+#define FDV_AHEAD_MS 85
 
 struct fdv_stats {
     uint32_t frames, sync, speech, errors;      /* modem frames; in sync, with speech, with bit errors left */

@@ -6,12 +6,20 @@
 #include "codec2.h"
 #include "freedv_api.h"
 #include "reliable_text.h"
-/* codec2's own, for the frequency offset: its API does not give it in 700D */
+/* codec2's own, for what its API does not give in 700D: the frequency offset,
+ * the LDPC decoder's iterations */
 #include "freedv_api_internal.h"
 #include "ofdm_internal.h"
+#include "mpdecode_core.h"
 
 /* dB: below it a frame is not decoded. FreeDV GUI's default for 700D. */
 #define SQUELCH_DB (-2.0f)
+
+/* The LDPC decoder's iterations at most, as codec2 has them on a PC. Its
+ * __EMBEDDED__ build stops at 10, which lost frames that more would have
+ * saved: 6 % at 8 dB with fading, 18 % at -1 dB without (tests/test_fdv.py).
+ * It stops by itself once a frame is right, so only bad ones take them all. */
+#define LDPC_ITER 100
 
 #define CODEC_BITS 28                   /* a Codec 2 700C frame */
 
@@ -58,6 +66,7 @@ int fdv_open(void)
     freedv_set_clip(fdv, true);
     freedv_set_tx_bpf(fdv, 1);
     freedv_set_squelch_en(fdv, true);
+    fdv->ldpc->max_iter = LDPC_ITER;
     freedv_set_snr_squelch_thresh(fdv, SQUELCH_DB);
     text = reliable_text_create();
     if (!text || fdv_arena_failed()) {
