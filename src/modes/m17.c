@@ -37,6 +37,7 @@
 #include "settings.h"
 
 void (*dv_voice)(int codec, const uint8_t *b, int n);
+void (*dv_pcm)(const int16_t *x, int n);
 
 #define MODE_M17 0x24           /* dsp/rx.h RX_M17: the call's mode */
 #define CI_ALIVE 1              /* call_rx.c's message types */

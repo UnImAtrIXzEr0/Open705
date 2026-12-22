@@ -90,6 +90,7 @@ static uint32_t ring[RING] __attribute__((aligned(32)));
 #define AHEAD_MAX   9600
 
 struct play_stats play_stats;
+static uint32_t ahead_words = AHEAD;    /* play_set_ahead() */
 static int audio;                       /* the ring holds sound */
 static uint32_t wr;                     /* the next word the writer fills */
 static uint32_t zeroed;                 /* play_poll() has zeroed up to here */
@@ -136,7 +137,7 @@ void play_audio_start(void)
     memset(ring, 0, sizeof ring);
     audio = 1;
     start();
-    wr = AHEAD;
+    wr = ahead_words;
     zeroed = 0;
 }
 
@@ -159,10 +160,10 @@ static int put(const int16_t *s, int n, int step, uint32_t tag)
         return 0;
     ahead = (wr - (uint32_t)d) & (RING - 1);
     if (now - last > NEW_OVER_MS * TICKS_PER_MS) {
-        wr = ((uint32_t)d + AHEAD) & (RING - 1) & ~1u;
+        wr = ((uint32_t)d + ahead_words) & (RING - 1) & ~1u;
         play_stats.overs++;
     } else if (ahead < AHEAD_MIN || ahead > AHEAD_MAX) {
-        wr = ((uint32_t)d + AHEAD) & (RING - 1) & ~1u;
+        wr = ((uint32_t)d + ahead_words) & (RING - 1) & ~1u;
         play_stats.resets++;
     }
     w0 = wr;
@@ -191,6 +192,11 @@ int play_audio_put(const int16_t *s, int n)
 int play_tx_put(const int16_t *s, int n, int step)
 {
     return put(s, n, step, 2);
+}
+
+void play_set_ahead(int ms)
+{
+    ahead_words = ms > 0 && ms <= 90 ? (uint32_t)ms * 96 : AHEAD;
 }
 
 int play_ahead_ms(void)

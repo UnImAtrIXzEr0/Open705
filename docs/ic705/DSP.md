@@ -1854,3 +1854,32 @@ D-STAR end pattern), 800 ms at most.
 
 Tested [HW, 438.5 MHz, OpenDMR handhelds]: every mode receives and
 transmits but NXDN96 receive (no source for it).
+
+## FreeDV 700D on the ARM  (2026-12-22, not tested on a radio)
+
+Only with an `APP.BIN` built with `FDV=1` (`src/fdv/README.md`). The other
+modes' links, with sideband audio in place of the FM's frequency:
+
+- receiving: mode `27` (upper sideband) or `28` (lower), `armlink.c`'s
+  `rx_fdv`: the SSB receiver, its audio after the AGC (its peaks near half of
+  full scale) decimated to 8 kHz, a word `1D` a sample. The speaker plays
+  the ARM's speech, not this audio;
+- transmitting: the microphone as in the other modes; the ARM's words are the
+  modem's signal, which `tx.c` interpolates to 48 kHz and gives to its SSB
+  modulator, without the speech compressor. Its peak is 0.97 of the ALC's
+  and its mean 4.4 dB below it (host);
+- the rates word is `73060606`: 8 kHz each way.
+
+The sideband is FreeDV's convention: lower below 10 MHz but for
+5.25 to 5.45 MHz, upper elsewhere.
+
+`python3 src/tests/test_fdv.py` runs the mode on the PC between codec2's own
+programs, with the SHARC's C code for the radio's part [host]. The transmit
+signal is codec2's own sample for sample, and the receiver decodes as many
+frames as codec2's `freedv_rx` within one, down to an SNR of 0 dB in
+3 kHz. In an emulated Cortex-A9 a frame (160 ms) takes at most
+9.4 million instructions to receive and 8.8 million to transmit; the
+CPU has 64 million cycles in that time.
+
+Open [needs a radio]: levels, the power and ALC with this signal, delays
+at the PTT, the CPU time with the real memory, a contact with another station.

@@ -13,6 +13,7 @@
 #define DV_MODE_M17    0x24
 #define DV_MODE_NXDN48 0x25
 #define DV_MODE_NXDN96 0x26
+#define DV_MODE_FDV    0x27
 
 /* CI_IDS's flags, CI_TEXT's fields (callinfo.h) */
 #define DV_F_GROUP 1

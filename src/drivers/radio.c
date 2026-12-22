@@ -715,6 +715,13 @@ static const struct {
     [RADIO_NXDN48] = DV_MODE(0x25),
     [RADIO_NXDN96] = DV_MODE(0x26),
 #undef DV_MODE
+#ifdef WITH_FDV
+    /* FreeDV: SSB's words, USB 0..3000 Hz, the AGC at MID (2 s: slow
+     * against the modem's 18 ms symbols); our own mode code (dsp/rx.h
+     * RX_FDV), the one after it (RX_FDVL) on the lower sideband */
+    [RADIO_FDV]    = { 4, 0x01, { 0x07, 0x07, 0x07 }, 0x11000000,
+                       { 0x20828078 }, 0x22272713, 0, 0x4201C222 },
+#endif
 };
 
 /* the digital voice modes: with our DSP program (from the card), whose
@@ -785,6 +792,9 @@ static const struct filter_range ranges[RADIO_MODES] = {
     [RADIO_DV] = DV_RANGE, [RADIO_DMR] = DV_RANGE, [RADIO_YSF] = DV_RANGE, [RADIO_P25] = DV_RANGE,
     [RADIO_M17] = DV_RANGE, [RADIO_NXDN48] = DV_RANGE, [RADIO_NXDN96] = DV_RANGE,
 #undef DV_RANGE
+#ifdef WITH_FDV
+    [RADIO_FDV] = { 0, 0, 0, 0, 0, 1500, 0x80, 0, { 3000 } },
+#endif
 };
 
 /* as chosen; hz 0: not chosen yet, the default (stock's FIL2; FM FIL1) */
@@ -1039,6 +1049,19 @@ static void filter_words(int mode, const struct radio_filter *f)
     cmd(f->hz < 15000 && modes[mode].code_narrow ? modes[mode].code_narrow : modes[mode].code);
 }
 
+/* 1: @mode at @hz is FreeDV on the lower sideband. The convention of FreeDV
+ * GUI 2.4, the last with 700D: LSB below 10 MHz but on 60 m, else USB */
+static int lower_of(int mode, uint32_t hz)
+{
+#ifdef WITH_FDV
+    if (mode == RADIO_FDV)
+        return hz < 10000000u && (hz < 5250000u || hz > 5450000u);
+#endif
+    return 0;
+}
+
+static int mode_lower;                  /* lower_of() as sent */
+
 static void mode_words(int mode, int band)
 {
     int group = modes[mode].group;
@@ -1057,10 +1080,18 @@ static void mode_words(int mode, int band)
         filter_words(mode, &f);
     else
         cmd(modes[mode].code);          /* WFM */
+    if (mode_lower)                     /* its code again, the lower sideband's */
+        cmd(modes[mode].code + 0x010100);
     if (modes[mode].w42)
         cmd(modes[mode].w42);
+    /* the rates of the modes on the ARM (src/modes/modes.h LINK_WORD, FDV_LINK_WORD) */
+#ifdef WITH_FDV
+    if (mode == RADIO_FDV)
+        cmd(0x73060606);
+    else
+#endif
     if (RADIO_MODE_DV(mode))
-        cmd(0x73020602);                /* the rates of the modes on the ARM (src/modes/modes.h LINK_WORD) */
+        cmd(0x73020602);
 }
 
 static volatile uint32_t sub_hz, sub_sent = 0xFFFFFFFF;
@@ -1121,8 +1152,10 @@ int radio_set(uint32_t shown, int mode)
     if (!radio_mode_ok(mode, hz))
         return -1;
     front_end(band, hz);
-    if (mode != radio.mode || band != radio.band || !radio.rx)
+    if (mode != radio.mode || band != radio.band || !radio.rx || lower_of(mode, hz) != mode_lower) {
+        mode_lower = lower_of(mode, hz);
         mode_words(mode, band);
+    }
     radio.band = band;
     radio.mode = mode;
     radio.filter = filter_of(mode).hz ? filter_of(mode).hz : -1;

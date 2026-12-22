@@ -18,6 +18,11 @@
 #define LINK_TX_PER     (LINK_RATE / LINK_AUDIO_RATE)   /* frequency samples an audio sample */
 #define LINK_WORD       0x73020602u     /* the SHARC's rates: 48000 / 2, / 6, / 2 */
 #define LINK_STEP       (48000 / LINK_RATE)             /* play_tx_put()'s step */
+/* FreeDV (fdv.c), an SSB mode: the receiver's audio and the modulator's,
+ * both at 8 kHz as the microphone's; 48000 / 6 each */
+#define FDV_RATE        8000
+#define FDV_LINK_WORD   0x73060606u
+#define FDV_STEP        (48000 / FDV_RATE)
 /* the discriminator: 5 units a Hz (OpenDMR's scale, dvfront.c's);
  * the transmitter's frequency: int16 full scale LINK_DEV_FULL Hz */
 #define LINK_DISC_PER_HZ 5
@@ -29,7 +34,7 @@ struct dv_mode {
     void (*rx_samples)(const int16_t *x, int n);        /* the discriminator */
     void (*tx_start)(void);
     /* a sample of the transmit audio (Q15) in; LINK_TX_PER of the
-     * frequency out. Returns 0 once all is sent after tx_stop() (the
+     * frequency out (FreeDV: one, of the modulator's audio). Returns 0 once all is sent after tx_stop() (the
      * carrier only from then on), else 1 */
     int (*tx_sample)(int16_t mic, int16_t out[LINK_TX_PER]);
     /* the transmission to end, as the mode's protocol ends one: the audio
@@ -42,6 +47,8 @@ struct dv_mode {
  * CI_FRAME: 1 AMBE+2, 2 D-STAR's AMBE, 3 IMBE, 4 Codec 2: 8 bytes, then
  * 1 to play it, 0 silence) */
 extern void (*dv_voice)(int codec, const uint8_t *b, int n);
+/* Speech a mode has decoded itself (FreeDV's), 8 kHz, to be played */
+extern void (*dv_pcm)(const int16_t *x, int n);
 
 extern const struct dv_mode dv_m17;     /* m17.c */
 extern const struct dv_mode dv_dmr;     /* dmr.c */
@@ -50,5 +57,8 @@ extern const struct dv_mode dv_ysf;     /* ysf.c */
 extern const struct dv_mode dv_nxdn48;  /* nxdn.c */
 extern const struct dv_mode dv_nxdn96;
 extern const struct dv_mode dv_dstar;   /* dstar.c */
+#ifdef WITH_FDV
+extern const struct dv_mode dv_fdv;     /* fdv.c */
+#endif
 
 #endif

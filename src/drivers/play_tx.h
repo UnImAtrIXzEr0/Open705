@@ -30,5 +30,8 @@ int play_tx_put(const int16_t *s, int n, int step);
 /* how far ahead of the DMA the writer is, ms: the time what was put last
  * takes to reach the SHARC */
 int play_ahead_ms(void);
+/* how far ahead sound and frequency are put from now on, ms (at most 90); 0:
+ * the usual 20. For a mode whose task computes for longer than that at once */
+void play_set_ahead(int ms);
 
 #endif

@@ -141,6 +141,8 @@ The result is in `build/card/IC-705/`, to copy to the card's `\IC-705\`:
 The last two are made from Icom's official package, only when
 `705E140.dat` is in `firmware/` (see `docs/install.md`).
 `python3 build.py --test` also runs the host tests.
+`python3 build.py --fdv` builds in the mode FreeDV 700D, a prototype not yet
+tested on a radio; it brings in codec2 (LGPL-2.1, see `src/fdv/README.md`).
 
 Our FPGA builds on its own, on Windows only for now, with Intel's
 Quartus Prime Lite (free) in WSL's Ubuntu-22.04: download its installer

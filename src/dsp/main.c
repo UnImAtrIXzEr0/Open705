@@ -224,6 +224,9 @@ static void pick_machine(void)
   case RX_NXDN48: case RX_NXDN96:
     rx = &rx_link;
     break;
+  case RX_FDV: case RX_FDVL:
+    rx = &rx_fdv;
+    break;
   default:
     rx = &rx_wfm;
     break;

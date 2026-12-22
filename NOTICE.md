@@ -14,6 +14,15 @@ it came from when it is not; the table lists the parts with another origin.
 | `tools/fonts/AtkinsonHyperlegible-Regular.ttf` | Atkinson Hyperlegible, Braille Institute of America, as OpenDMR uses it; licence in `tools/fonts/OFL-AtkinsonHyperlegible.txt` | SIL Open Font License 1.1 |
 | LVGL, FreeRTOS kernel (fetched into `src/third_party/`, not in the repository) | [lvgl/lvgl](https://github.com/lvgl/lvgl) v9.2.2, [FreeRTOS/FreeRTOS-Kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel) V11.1.0 | MIT |
 | TI SimpleLink Wi-Fi host driver (fetched into `src/third_party/simplelink/`, not in the repository) | `ti/drivers/net/wifi` from [zephyrproject-rtos/hal_ti](https://github.com/zephyrproject-rtos/hal_ti) @ `ea2fbe6`, version 3.0.1.61; its porting header is this project's (`src/wifi/port/`) | BSD-3-Clause |
+| `src/fdv/` (used only by a build with `FDV=1`) | this project, around codec2 | LGPL-2.1-or-later |
+| codec2 (fetched into `src/third_party/codec2/` only for a build with `FDV=1`, not in the repository) | [drowe67/codec2](https://github.com/drowe67/codec2) 1.3.0 @ `78bad41`, unchanged | LGPL-2.1 |
+
+A build with `FDV=1` (`python3 build.py --fdv`) links codec2 into `APP.BIN`.
+Whoever passes such an `APP.BIN` on does so under the LGPL-2.1 too: with its
+licence text, and the source of codec2 and of Open705 as built, so that it can
+be built again with a changed codec2 (`src/fdv/README.md`). The build
+without it has no LGPL code. The parts of `src/modes/` and `src/vocoder/`
+whose headers do not allow commercial use keep that condition in both.
 
 ## No Icom code
 

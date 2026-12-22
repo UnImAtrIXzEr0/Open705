@@ -8,6 +8,7 @@
  *   NXDN       the IDs (no database: NXDN IDs are the network's own)
  *   YSF, M17   the callsigns sent
  *   D-STAR     MY / its suffix, UR, the repeaters, the slow-data message
+ *   FreeDV     the callsign of its text channel, the SNR
  */
 #include "FreeRTOS.h"
 #include "task.h"
@@ -52,6 +53,7 @@ static const char *mode_name(int mode)
     case CALL_M17:    return "M17";
     case CALL_NXDN48: return "NXDN-N";
     case CALL_NXDN96: return "NXDN";
+    case CALL_FDV:    return "700D";
     default:          return "?";
     }
 }
@@ -130,6 +132,11 @@ static void describe(const struct call_entry *e, struct desc *d)
             lv_snprintf(d->place, sizeof d->place, "\"%s\"", t[CALL_T_MSG]);
             d->place_msg = 1;
         }
+        break;
+    case CALL_FDV:
+        lv_snprintf(d->caller, sizeof d->caller, "%s", t[CALL_T_SRC]);
+        if (e->have_ids)
+            lv_snprintf(d->extra, sizeof d->extra, "SNR %d dB", e->x1 - 128);
         break;
     default: {                          /* YSF, M17: the callsigns */
         const char *s = t[CALL_T_DST];

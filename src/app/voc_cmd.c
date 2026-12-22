@@ -70,8 +70,16 @@
 #include "ysf.h"
 #include "nxdn.h"
 #include "dstar.h"
+#ifdef WITH_FDV
+#include "fdv.h"
+#include "fdv_core.h"
+#endif
 
+#ifdef WITH_FDV
+#define VOC_STACK   14336               /* words: 56 KB; codec2's transmitter takes 28 of them */
+#else
 #define VOC_STACK   8192                /* words: 32 KB */
+#endif
 #define BENCH_MAX   3000                /* frames: 60 s of voice */
 #define QUEUE_LEN   32                  /* jobs waiting: 0.6 s of frames */
 #define RX_KEEP     1500                /* frames kept: 30 s */
@@ -164,8 +172,32 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_NXDN48: return &dv_nxdn48;
     case RADIO_NXDN96: return &dv_nxdn96;
     case RADIO_DV: return &dv_dstar;
+#ifdef WITH_FDV
+    case RADIO_FDV: return &dv_fdv;
+#endif
     default: return 0;
     }
+}
+
+/* the mode's rates (modes.h): samples received a second, sent for each of
+ * the transmit audio, play_tx_put()'s step; how far ahead it is put, ms */
+static struct { int rate, per, step, ahead_ms; } rates = { LINK_RATE, LINK_TX_PER, LINK_STEP, 0 };
+
+static void set_rates(const struct dv_mode *m)
+{
+    rates.rate = LINK_RATE;
+    rates.per = LINK_TX_PER;
+    rates.step = LINK_STEP;
+    rates.ahead_ms = 0;
+#ifdef WITH_FDV
+    if (m == &dv_fdv) {
+        rates.rate = FDV_RATE;
+        rates.per = 1;
+        rates.step = FDV_STEP;
+        rates.ahead_ms = FDV_AHEAD_MS;
+    }
+#endif
+    play_set_ahead(rates.ahead_ms);
 }
 
 /* this task: the samples come in */
@@ -182,6 +214,7 @@ static void link_run(void)
         radio_tx_hold = 0;
         ring_rx.rd = ring_rx.wr;
         ring_mic.rd = ring_mic.wr;
+        set_rates(m);
         if (m) {
             m->rx_start();
             link.mode = m->name;
@@ -226,15 +259,15 @@ static void link_run(void)
             t0 = ticks();
             for (int i = 0; i < n; i++)
                 if (!m->tx_sample(ring_mic.x[(ring_mic.rd + (uint32_t)i) & (LINK_RING - 1)],
-                                  out + i * LINK_TX_PER) && !tx_sent)
+                                  out + i * rates.per) && !tx_sent)
                     tx_sent = 1;
             ring_mic.rd += (uint32_t)n;
             t0 = ticks() - t0;
             link.tx_busy += t0;
             if (t0 > link.tx_max)
                 link.tx_max = t0;
-            play_tx_put(out, n * LINK_TX_PER, LINK_STEP);
-            link.tx_out += (uint32_t)(n * LINK_TX_PER);
+            play_tx_put(out, n * rates.per, rates.step);
+            link.tx_out += (uint32_t)(n * rates.per);
             if (tx_sent == 1) {         /* the terminator put: on the air once the rings pass it */
                 tx_sent = 2;
                 tx_off_at = ticks() + (uint32_t)(play_ahead_ms() + TX_DRAIN_MS) * TICKS_PER_MS;
@@ -259,6 +292,33 @@ static uint32_t voc_ticks(void)
 static int frame_bytes(int codec)
 {
     return codec == 3 ? 18 : codec == 4 ? 9 : 9;
+}
+
+/* at most PCM_N samples of 8 kHz sound (changed) to the DSP */
+static void play_pcm(int16_t *pcm, int n)
+{
+    static int16_t s48[PCM_N * UP6];
+
+    if (!play)
+        return;
+    for (int i = 0; i < n; i++)
+        pcm[i] = (int16_t)(pcm[i] * PLAY_GAIN >> 8);
+    play_audio_start();                 /* once */
+    voc_up6(&up, pcm, n, s48);
+    play_audio_put(s48, n * UP6);
+}
+
+/* a mode's own speech (modes.h dv_pcm): this task's */
+static void pcm_in(const int16_t *x, int n)
+{
+    int16_t pcm[PCM_N];
+
+    for (; n > 0; n -= PCM_N, x += PCM_N) {
+        int m = n < PCM_N ? n : PCM_N;
+
+        memcpy(pcm, x, (size_t)m * sizeof pcm[0]);
+        play_pcm(pcm, m);
+    }
 }
 
 static void rx_frame(const struct job *j)
@@ -312,15 +372,7 @@ static void rx_frame(const struct job *j)
         rx.kinds[i]++;                  /* 5: none of them */
     }
     rx.crc = crc32_more(rx.crc, pcm, sizeof pcm);
-    if (play) {
-        static int16_t s48[PCM_N * UP6];
-
-        for (int i = 0; i < PCM_N; i++)
-            pcm[i] = (int16_t)(pcm[i] * PLAY_GAIN >> 8);
-        play_audio_start();             /* once */
-        voc_up6(&up, pcm, PCM_N, s48);
-        play_audio_put(s48, PCM_N * UP6);
-    }
+    play_pcm(pcm, PCM_N);
     if (rx.kept < RX_KEEP) {
         keep[rx.kept][0] = j->codec;
         memcpy(&keep[rx.kept][1], j->bits, (size_t)frame_bytes(j->codec));
@@ -422,6 +474,7 @@ void voc_start(void)
     xTaskCreate(voc_task, "voc", VOC_STACK, 0, 1, &voc_handle);
     call_rx_frame = frame_in;
     dv_voice = voice_in;
+    dv_pcm = pcm_in;
     scope_rx_sample = link_sample;
 }
 
@@ -513,6 +566,9 @@ static int cmd_link(int argc, char **argv)
         memset(&ysf_stats, 0, sizeof ysf_stats);
         memset(&nxdn_stats, 0, sizeof nxdn_stats);
         memset(&dstar_stats, 0, sizeof dstar_stats);
+#ifdef WITH_FDV
+        memset(&fdv_stats, 0, sizeof fdv_stats);
+#endif
         say("cleared\n");
         return CMD_OK;
     }
@@ -521,7 +577,7 @@ static int cmd_link(int argc, char **argv)
         (unsigned long)link.rx, (unsigned long)link.mic, (unsigned long)link.lost,
         (unsigned long)link.tx_out);
     say("receiver %lu us a second of samples (batch most %lu), transmitter %lu (most %lu)\n",
-        link.rx ? us((uint32_t)((uint64_t)link.rx_busy * LINK_RATE / link.rx)) : 0, us(link.rx_max),
+        link.rx ? us((uint32_t)((uint64_t)link.rx_busy * (uint32_t)rates.rate / link.rx)) : 0, us(link.rx_max),
         link.mic ? us((uint32_t)((uint64_t)link.tx_busy * LINK_AUDIO_RATE / link.mic)) : 0, us(link.tx_max));
     say("M17: syncs %lu, LSFs %lu, stream frames %lu (%lu bad), calls %lu; tx %lu starts, %lu frames, "
         "%lu underruns, audio peak %d\n",
@@ -558,6 +614,18 @@ static int cmd_link(int argc, char **argv)
         (unsigned long)dstar_stats.headers_bad, (unsigned long)dstar_stats.syncs_missed,
         (unsigned long)dstar_stats.voice, (unsigned long)dstar_stats.calls, (unsigned long)dstar_stats.tx_starts,
         (unsigned long)dstar_stats.tx_frames, (unsigned long)dstar_stats.underruns, dstar_stats.tx_peak);
+#ifdef WITH_FDV
+    say("FreeDV: frames %lu, in sync %lu, speech %lu (%lu with errors), SNR %d, offset %d (x 0.1 dB, Hz), "
+        "overs %lu, callsigns %lu, gaps %lu, drops %lu; tx %lu starts, %lu frames, audio peak %d; "
+        "memory %lu, starts failed %d, stack left %lu\n",
+        (unsigned long)fdv_stats.frames, (unsigned long)fdv_stats.sync, (unsigned long)fdv_stats.speech,
+        (unsigned long)fdv_stats.errors, fdv_stats.snr_db10, fdv_stats.foff_hz10, (unsigned long)fdv_stats.calls,
+        (unsigned long)fdv_stats.texts, (unsigned long)fdv_stats.gaps, (unsigned long)fdv_stats.drops,
+        (unsigned long)fdv_stats.tx_starts, (unsigned long)fdv_stats.tx_frames, fdv_stats.tx_peak,
+        (unsigned long)fdv_arena_peak(), fdv_stats.open_failed,
+        (unsigned long)uxTaskGetStackHighWaterMark(voc_handle) * 4);
+    fdv_stats.tx_peak = 0;
+#endif
     m17_stats.tx_peak = 0;
     dmr_stats.tx_peak = 0;
     p25_stats.tx_peak = 0;

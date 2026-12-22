@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build everything Open705 puts on the SD card, compilers included.
 
-    python3 build.py [--test] [--system-gcc] [--distro NAME]
+    python3 build.py [--fdv] [--test] [--system-gcc] [--distro NAME]
 
 Fetches what it needs the first time. The compilers go into
 ~/.cache/open705, once per machine, for every copy of the repository:
@@ -28,6 +28,8 @@ On Windows it runs in WSL. It never builds on the Windows drive (slow, and
 WSL's access to it can drop): it copies the repository's files to WSL's own
 disk (~/open705), builds there and copies build/card/ and src/build/ back.
 
+  --fdv         with the mode FreeDV 700D (src/fdv/README.md): codec2,
+                LGPL-2.1, is fetched and built in
   --test        also run the host tests (make -C src test)
   --system-gcc  use the arm-none-eabi-gcc on the PATH instead of fetching one
   --distro      Windows: the WSL distribution (default: WSL's default)
@@ -137,7 +139,7 @@ def build_linux(args):
         sys.exit("build: --system-gcc, but no arm-none-eabi-gcc on the PATH")
     jobs = str(os.cpu_count() or 1)
 
-    run(["make", "-C", REPO / "src", "-j" + jobs, "all"], env=env)
+    run(["make", "-C", REPO / "src", "-j" + jobs, "FDV=" + ("1" if args.fdv else "0"), "all"], env=env)
     if args.test:
         run(["make", "-C", REPO / "src", "test"], env=env)
 
@@ -217,7 +219,7 @@ def build_windows(args):
     root.mkdir(exist_ok=True)
     mirror(files, root)
 
-    opts = (" --test" if args.test else "") + (" --system-gcc" if args.system_gcc else "")
+    opts = (" --fdv" if args.fdv else "") + (" --test" if args.test else "") + (" --system-gcc" if args.system_gcc else "")
     print(f"+ wsl: python3 build.py{opts}", flush=True)
     if wsl_run(wsl, f"cd ~/open705 && python3 build.py{opts}").returncode:
         sys.exit("build: failed in WSL")
@@ -234,6 +236,7 @@ def build_windows(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--fdv", action="store_true", help="with FreeDV 700D (fetches codec2, LGPL-2.1)")
     ap.add_argument("--test", action="store_true", help="also run the host tests")
     ap.add_argument("--system-gcc", action="store_true", help="use arm-none-eabi-gcc from the PATH")
     ap.add_argument("--distro", help="Windows: the WSL distribution")

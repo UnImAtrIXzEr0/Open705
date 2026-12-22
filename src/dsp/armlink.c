@@ -228,6 +228,45 @@ static float link_rx_power(void)
 
 const struct rx_machine rx_link = { "link", link_rx_reset, link_rx, link_rx_power };
 
+/* FreeDV's receive machine: the SSB one, its audio to the ARM instead of
+   the speaker. The AGC holds the audio's peaks at about 0.12 (agc.c's
+   AGC_REF, times the 2 in ssb.c); twice that leaves 12 dB for its attack
+   and for fading below full scale, and 16 bits enough below the noise. */
+#define FDV_RX_GAIN (2.0f * 32768.0f)
+
+static void fdv_rx_reset(const struct rx_setup *s)
+{
+  struct rx_setup u;
+
+  rates();
+  if (d_rx.n != D_TAPS * k_rx)
+    dec_set(&d_rx, k_rx);
+  u.mode = s->mode == RX_FDVL ? RX_LSB : RX_USB;
+  u.lo = s->lo;
+  u.hi = s->hi;
+  u.bfo = 0.0f;
+  u.agc_s = s->agc_s;
+  u.shape = (float)LP_SHARP;    /* whatever the mode before had */
+  rx_ssb.reset(&u);
+}
+
+static float fdv_rx(const struct rx_frame *f)
+{
+  float v;
+
+  rates();
+  if (dec_put(&d_rx, rx_ssb.frame(f) * FDV_RX_GAIN, &v))
+    link_out = sample_word(LINK_TAG_RX, v);
+  return 0.0f;                  /* the sound: the ARM's */
+}
+
+static float fdv_rx_power(void)
+{
+  return rx_ssb.power();
+}
+
+const struct rx_machine rx_fdv = { "FreeDV", fdv_rx_reset, fdv_rx, fdv_rx_power };
+
 void link_tx_start(void)
 {
   rates();

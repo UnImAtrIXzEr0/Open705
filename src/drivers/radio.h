@@ -10,10 +10,13 @@
  * (9600 bit/s) */
 enum { RADIO_LSB, RADIO_USB, RADIO_CW, RADIO_CWR, RADIO_RTTY, RADIO_AM, RADIO_FM, RADIO_WFM,
        RADIO_DV, RADIO_DMR, RADIO_YSF, RADIO_P25, RADIO_M17, RADIO_NXDN48, RADIO_NXDN96,
+#ifdef WITH_FDV
+       RADIO_FDV,                       /* FreeDV 700D: a voice modem in an SSB channel */
+#endif
        RADIO_MODES };
 
-/* a digital voice mode: received through FM's front end, demodulated and
- * decoded by our DSP program */
+/* a digital voice mode: received through FM's front end (FreeDV: SSB's),
+ * demodulated by our DSP program, decoded on the ARM */
 #define RADIO_MODE_DV(m) ((m) >= RADIO_DV && (m) < RADIO_MODES)
 
 /* P.AMP / ATT on HF, in the order the stock P.AMP key steps through them */

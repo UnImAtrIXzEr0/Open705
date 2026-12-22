@@ -61,6 +61,9 @@ struct rx_setup {
 #define RX_M17    0x24
 #define RX_NXDN48 0x25
 #define RX_NXDN96 0x26
+/* FreeDV: SSB, its audio to the ARM; on the upper and the lower sideband */
+#define RX_FDV    0x27
+#define RX_FDVL   0x28
 
 struct rx_machine {
   const char *name;
@@ -82,7 +85,8 @@ extern int wfm_mono;
 extern const struct rx_machine rx_ssb;          /* ssb.c */
 extern const struct rx_machine rx_am;           /* am.c */
 extern const struct rx_machine rx_nfm;          /* nfm.c */
-/* the digital voice modes' (RX_DSTAR .. RX_NXDN96): rx_link, armlink.h */
+/* the digital voice modes' (RX_DSTAR .. RX_NXDN96): rx_link, FreeDV's
+   (RX_FDV, RX_FDVL): rx_fdv, armlink.h */
 
 /* A frame's IQ as the baseband sample *x + j *y, full scale 1 */
 void rx_iq(const struct rx_frame *f, float *x, float *y);

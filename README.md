@@ -118,6 +118,8 @@ FreeRTOS 和 LVGL 放在 `src/third_party/`（不进 git）：
 
 后两个是从 Icom 的官方固件包做出来的，只有把 `705E140.dat` 放进 `firmware/` 才会生成
 （见[安装手册](docs/install.zh.md)）。`python3 build.py --test` 还会跑主机上的测试。
+`python3 build.py --fdv` 会加入 FreeDV 700D 模式：这是原型，还没有在电台上测试过；
+它会带入 codec2（LGPL-2.1，见 `src/fdv/README.md`）。
 
 我们的 FPGA 另外编译，目前只支持 Windows：需要 Intel 的 Quartus Prime Lite（免费），装在 WSL 的
 Ubuntu-22.04 里。安装包从 Intel 网站下载，放进 `private/fpga/` 后运行 `fpga/setup.ps1`

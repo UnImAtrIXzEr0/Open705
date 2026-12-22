@@ -138,6 +138,9 @@ static const struct band_key {
 static const char *const mode_names[RADIO_MODES] = {
     "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
     "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN",
+#ifdef WITH_FDV
+    "700D",
+#endif
 };
 
 int radio_ui_band_key(uint32_t hz)
@@ -235,6 +238,10 @@ static int ts_index(int mode)           /* the mode's TS */
     settings_get(&s);
     if (mode >= 0 && mode < 8 && s.ts[mode] && s.ts[mode] <= N_TS)
         return s.ts[mode] - 1;
+#ifdef WITH_FDV
+    if (mode == RADIO_FDV)              /* FreeDV: tuned as SSB */
+        return TS_1K;
+#endif
     if (RADIO_MODE_DV(mode))
         return TS_12K5;
     return mode == RADIO_FM ? TS_20K : mode == RADIO_WFM ? TS_100K : TS_1K;
@@ -494,6 +501,9 @@ static const uint8_t multi_places[RADIO_MODES][UI_MULTI_PLACES] = {
     [RADIO_M17]    = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_NXDN48] = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_NXDN96] = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
+#ifdef WITH_FDV
+    [RADIO_FDV]    = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
+#endif
 };
 
 static struct ui_multi_item multi[UI_MULTI_PLACES];
@@ -646,6 +656,9 @@ static struct ui_mode_item modes[RADIO_MODES] = {
     /* page 2: the digital voice modes (our DSP program's) */
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false },
+#ifdef WITH_FDV
+    { "FreeDV", "700D", false },
+#endif
 };
 /* "2.4k", "2.65k", "500": a filter's width */
 static const char *bw_text(int hz)

@@ -24,6 +24,11 @@
    One receive machine for all of them (rx_link): the channel 12.5 kHz
    wide, NXDN48's 6.25. One transmitter: link_tx_start(), link_tx().
 
+   FreeDV (rx_fdv) is SSB, not FM, on the same words: receiving, 1D the
+   SSB receiver's audio (ssb.c, its AGC), Q15; transmitting, the ARM's
+   samples the audio for tx.c's SSB modulator, link_tx() / LINK_DEV_FULL
+   of full scale. The ARM asks for 8 kHz both ways (73060606).
+
    Remote audio (ours, for the web page): the word 7F 00 00 kk has the
    receive audio as the speaker gets it before its gain (squelched; a
    digital mode's the ARM's own) decimated by k and sent as
@@ -49,6 +54,7 @@ extern int link_play_word;              /* this frame's word from the ARM */
 extern int link_out;                    /* the word for the ARM, 0 none: main.c sends it next frame */
 
 extern const struct rx_machine rx_link; /* RX_DSTAR .. RX_NXDN96 */
+extern const struct rx_machine rx_fdv;  /* RX_FDV, RX_FDVL */
 
 void link_audio_word(int w);            /* the 7F word */
 /* every frame: the receive audio, -1..1, left and right (the same in

@@ -50,6 +50,8 @@
    - RTTY, RTTY-R: a carrier (RTTY's mark), level FM_LEVEL.
    - The digital voice modes: the ARM's frequency (armlink.c link_tx()),
      Hz, a sample; its phase at level FM_LEVEL.
+   - FreeDV: SSB, the audio the ARM's modem signal (link_tx() again),
+     without COMP, its peak at 0.9 of the ALC's.
    Every mode ramps on and off over RAMP_N samples (raised cosine), so no
    key clicks.
 
@@ -120,6 +122,10 @@ static float dev;               /* FM's deviation, turns a sample at a = 1 */
 static int force;               /* tx_force(): a digital mode's transmitter in any mode */
 static float dv_sign = 1.0f;    /* tx_force() bit 8: the digital modes' frequency inverted */
 static int dv;                  /* a digital voice mode transmits */
+static int fdv;                 /* FreeDV does */
+/* FreeDV's audio from the ARM peaks at half its full scale (fdv_core.h
+   FDV_PEAK): to a bit under the limiter's 1, which then leaves it alone */
+#define FDV_GAIN (1.8f / LINK_DEV_FULL)
 
 void tx_test(int w)
 {
@@ -250,7 +256,8 @@ static void tx_reset(int mode)
   if (force)
     mode = mode_now = force;
   dv = mode >= RX_DSTAR && mode <= RX_NXDN96;
-  if (dv)
+  fdv = mode == RX_FDV || mode == RX_FDVL;
+  if (dv || fdv)
     link_tx_start();
 }
 
@@ -328,9 +335,13 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
     zi = 0.5f * peak * (1.0f + zi);
     zq = 0.0f;
     break;
+  case RX_FDV:
+  case RX_FDVL:
   case RX_USB:
   case RX_LSB:
-    if (comp_on)
+    if (fdv)
+      a = FDV_GAIN * link_tx(a);        /* the ARM's modem for the microphone */
+    else if (comp_on)
       a = compress(a);
     nco_step(&down);
     nco_step(&up);
@@ -342,7 +353,7 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
     limit(&zi, &zq);
     zi *= peak;
     zq *= peak;
-    if (mode_now == RX_LSB)
+    if (mode_now == RX_LSB || mode_now == RX_FDVL)
       zq = -zq;                 /* LSB: USB's conjugate */
     break;
   case RX_CW:
